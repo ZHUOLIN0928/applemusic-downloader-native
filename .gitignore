@@ -35,3 +35,6 @@ wrapper-linux/rootfs/data/data/
 apple-music-downloader/config.yaml
 # Keep the original AI export local; audited runtime icons are below 1 MiB.
 /src/assets/app-icon-master.png
+macos-app/.build/
+macos-app/.swiftpm/
+macos-app/Resources/AppIcon.icns
