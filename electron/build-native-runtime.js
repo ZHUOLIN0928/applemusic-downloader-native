@@ -24,6 +24,12 @@ function verifyFile(file, algorithm, expected) {
 }
 
 function makeManifest(root,options={}) {
+  let qemu = options.hostPlatform === 'darwin' ? 'qemu/qemu-system-x86_64' : 'qemu/qemu-system-x86_64.exe';
+  const armGuest = options.guestArch === 'arm64';
+  if (options.guestArch !== undefined) {
+    if (!armGuest || options.hostPlatform !== 'darwin') throw new Error('native_guest_arch_invalid');
+    qemu = 'qemu/qemu-system-aarch64';
+  }
   const files = {};
   function walk(directory) {
     for (const name of fs.readdirSync(directory).sort()) {
@@ -36,11 +42,13 @@ function makeManifest(root,options={}) {
     }
   }
   try { for (const name of ['guest', 'notices', 'qemu']) walk(path.join(root, name)); } catch { throw new Error('native_bundle_incomplete'); }
-  for (const name of ['qemu/qemu-system-x86_64.exe', 'qemu/share/bios-256k.bin', 'guest/vmlinuz', 'guest/initramfs.cpio.zst', 'guest/system.qcow2', 'guest/data.img']) {
+  const required = [qemu, 'guest/vmlinuz', 'guest/initramfs.cpio.zst', 'guest/system.qcow2', 'guest/data.img'];
+  if (!armGuest) required.push('qemu/share/bios-256k.bin');
+  for (const name of required) {
     if (!files[name]) throw new Error('native_bundle_incomplete');
   }
   return { schemaVersion: 1, wrapperCommit: lock.wrapper.commit, isolated: options.isolated!==false, controlProtocol: 1,
-    qemu: 'qemu/qemu-system-x86_64.exe', firmware: 'qemu/share', kernel: 'guest/vmlinuz', initramfs: 'guest/initramfs.cpio.zst', systemDisk: 'guest/system.qcow2', dataTemplate: 'guest/data.img',
+    qemu, ...(armGuest ? {guestArch:'arm64'} : {firmware:'qemu/share'}), kernel: 'guest/vmlinuz', initramfs: 'guest/initramfs.cpio.zst', systemDisk: 'guest/system.qcow2', dataTemplate: 'guest/data.img',
     files: Object.fromEntries(Object.keys(files).sort().map((name) => [name, files[name]])) };
 }
 

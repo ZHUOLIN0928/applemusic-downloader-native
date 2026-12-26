@@ -29,6 +29,9 @@ func chdirForWebDirectoryTest(t *testing.T, directory string) {
 
 func TestSharedWebDirectoryResolvesFromRepositoryAndModule(t *testing.T) {
 	root := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
 	web := filepath.Join(root, "web")
 	if err := os.MkdirAll(web, 0o700); err != nil {
 		t.Fatal(err)

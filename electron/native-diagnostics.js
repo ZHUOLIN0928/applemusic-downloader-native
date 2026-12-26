@@ -19,7 +19,8 @@ function safeRuntime(input) {
    .map(key=>[key,input[key]])) : {}),
   ...((phase==='failed'||phase==='unavailable')&&runtimeCodes.has(code) ? {code} : {}),
   ...(['checking','needs_login','authenticating','needs_2fa','needs_interaction','authenticated','unverified'].includes(authState) ? {authState} : {}),
-  ...(['whpx','tcg'].includes(accelerator) ? {accelerator} : {}),
+  ...(['whpx','hvf','tcg'].includes(accelerator) ? {accelerator} : {}),
+  ...(input.guestMachine==='aarch64' ? {guestMachine:'aarch64'} : {}),
   ...(fallbackCodes.has(acceleratorFallback) ? {acceleratorFallback} : {}),
   ...(phase==='failed'&&stage==='runtime_boot'&&guestBootEvents.has(guestBootEvent) ? {guestBootEvent} : {}),
   ...(phase==='failed'&&((stage==='runtime_boot'&&code==='native_guest_exited')||stage==='desktop_service')&&exitCodeValid(processExitCode) ? {processExitCode} : {})};

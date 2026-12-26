@@ -1,0 +1,178 @@
+name: macOS ARM64 Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'apple-music-downloader/**'
+      - 'electron/build-native-runtime.js'
+      - 'electron/native-diagnostics.js'
+      - 'electron/native-service.js'
+      - 'macos-app/**'
+      - 'native-runtime/**'
+      - 'scripts/mac/**'
+      - '.github/workflows/mac-arm64.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source:
+    name: Build Guest Source Export (x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+          cache-dependency-path: apple-music-downloader/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build guest source export
+        run: |
+          node - <<'JS'
+          const { buildGuest } = require('./electron/build-native-runtime');
+          const { sealGuestExport } = require('./electron/native-cloud-guest');
+          const out = buildGuest({ output: '.artifacts/mac/guest-source' });
+          const sha = sealGuestExport(out, process.env.GITHUB_SHA);
+          console.log('Sealed guest-export.json:', sha);
+          JS
+          tar -C .artifacts/mac/guest-source -cf "$RUNNER_TEMP/guest-source.tar" .
+
+      - name: Upload guest source export
+        uses: actions/upload-artifact@v4
+        with:
+          name: amdl-guest-source
+          path: ${{ runner.temp }}/guest-source.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  guest:
+    name: Assemble & Smoke-Test ARM64 Guest
+    needs: source
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+          cache-dependency-path: apple-music-downloader/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install ARM64 guest build & smoke tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            binutils-x86-64-linux-gnu cpio curl e2fsprogs jq kmod \
+            qemu-system-arm qemu-utils xz-utils zstd
+
+      - name: Download guest source export
+        uses: actions/download-artifact@v4
+        with:
+          name: amdl-guest-source
+          path: ${{ runner.temp }}
+
+      - name: Build ARM64 split-disk guest
+        run: |
+          mkdir -p .artifacts/mac/guest-source
+          tar -C .artifacts/mac/guest-source -xf "$RUNNER_TEMP/guest-source.tar"
+          bash scripts/mac/arm-guest/build.sh .artifacts/mac/guest-source .artifacts/mac/arm-guest "${{ github.sha }}"
+
+      - name: Smoke-test ARM64 guest (TCG)
+        run: |
+          python3 scripts/mac/arm-guest/smoke.py .artifacts/mac/arm-guest \
+            --qemu qemu-system-aarch64 \
+            --accelerator tcg \
+            --evidence .artifacts/mac/arm-guest/evidence/smoke-tcg.json
+          tar -C .artifacts/mac/arm-guest -cf "$RUNNER_TEMP/arm-guest.tar" .
+
+      - name: Upload ARM64 guest bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: amdl-arm-guest
+          path: ${{ runner.temp }}/arm-guest.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  macos:
+    name: Build macOS ARM64 App & DMG
+    needs: guest
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+          cache-dependency-path: apple-music-downloader/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Homebrew runtime tools
+        run: brew install qemu ffmpeg
+
+      - name: Download ARM64 guest bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: amdl-arm-guest
+          path: ${{ runner.temp }}
+
+      - name: Stage relocatable QEMU & audio tools
+        run: |
+          mkdir -p .artifacts/mac/arm-guest
+          tar -C .artifacts/mac/arm-guest -xf "$RUNNER_TEMP/arm-guest.tar"
+          python3 scripts/mac/runtime-tools.py --output .artifacts/mac/tools
+
+      - name: Assemble runtime bundle & manifest
+        run: node scripts/mac/stage.cjs
+
+      - name: Smoke-test ARM64 guest with relocated QEMU (TCG)
+        run: |
+          python3 scripts/mac/arm-guest/smoke.py .artifacts/mac/resources/native-runtime \
+            --qemu .artifacts/mac/resources/native-runtime/qemu/qemu-system-aarch64 \
+            --accelerator tcg \
+            --evidence .artifacts/mac/resources/native-runtime/evidence/smoke-macos-tcg.json
+
+      - name: Run SwiftUI core unit tests & UI hygiene gate
+        run: |
+          python3 macos-app/Scripts/check-ui-hygiene.py
+          swift test --package-path macos-app
+
+      - name: Build native SwiftUI macOS .app & DMG
+        run: |
+          bash macos-app/Scripts/build-app.sh \
+            --release \
+            --dmg \
+            --runtime-dir .artifacts/mac/resources \
+            --output-dir .artifacts/mac/dist
+
+      - name: Upload macOS ARM64 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: amdl-macos-arm64
+          path: |
+            .artifacts/mac/resources
+            .artifacts/mac/dist
+          if-no-files-found: error
+          retention-days: 14

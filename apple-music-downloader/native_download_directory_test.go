@@ -18,6 +18,9 @@ import (
 func directoryFixture(t *testing.T) (*nativeDesktop, *JobStore, *mux.Router, string, string) {
 	t.Helper()
 	base := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(base); err == nil {
+		base = resolved
+	}
 	old := filepath.Join(base, "原下载位置")
 	next := filepath.Join(base, "新下载位置")
 	for _, p := range []string{old, next} {
@@ -241,6 +244,9 @@ func TestNativeDirectoryInvalidSelectionAndNoOutputLocation(t *testing.T) {
 
 func TestNativeDirectoryMigrationBindsExistingJobsBeforeFirstSwitch(t *testing.T) {
 	base := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(base); err == nil {
+		base = resolved
+	}
 	store, err := OpenJobStore(filepath.Join(base, "jobs.db"))
 	if err != nil {
 		t.Fatal(err)
